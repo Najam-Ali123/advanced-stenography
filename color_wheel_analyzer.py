@@ -318,77 +318,92 @@ def generate_comparison_figure(
     cover_img: Image.Image,
     stego_img: Image.Image,
     dark_mode: bool = True
-) -> Figure:
+) -> tuple[Figure, dict]:
     """
-    THE primary before/after analyzer for presentations. Four panels, each
-    using a genuinely different technique, arranged so a non-technical
-    audience can follow the logic top-to-bottom:
-
-      1. Cover Image   (the real photo, as a human sees it)
-      2. Stego Image   (the real photo after embedding — looks identical)
-      3. 50x Amplified Difference Heatmap (numerical pixel math: proves
-         something changed, and exactly where)
-      4. LSB Bit-Plane 0 (binary view: the lowest bit of every pixel,
-         which is where the payload actually lives)
-
-    This replaces picking between the polar color wheel / hue histogram /
-    difference views — one figure tells the whole story: "looks the same,
-    but isn't, and here's the proof at two different levels of detail."
+    Section 1: Before vs After side-by-side comparison.
+    Returns (fig, clickable_images_map) where clickable_images_map maps each
+    matplotlib Axes to (title, PIL.Image) for click-to-enlarge inspection.
     """
     bg_color = "#181a1f" if dark_mode else "#f8f9fa"
     text_color = "#e1e4e8" if dark_mode else "#1f2328"
 
-    # constrained layout re-flows on every canvas resize, so the images keep
-    # filling the available space instead of floating in empty margins.
     fig = Figure(figsize=(11.5, 5.4), facecolor=bg_color, dpi=100, layout="constrained")
-    fig.get_layout_engine().set(w_pad=0.04, h_pad=0.04, wspace=0.02, hspace=0.02)
+    fig.get_layout_engine().set(w_pad=0.04, h_pad=0.04, wspace=0.03, hspace=0.02)
 
-    # Same safety net as compute_metrics: display-only, never affects the
-    # actual hidden data, just keeps chart rendering light on huge photos.
-    cover_img, _ = _scaled_for_analysis(cover_img)
-    stego_img, _ = _scaled_for_analysis(stego_img)
+    cover_disp, _ = _scaled_for_analysis(cover_img)
+    stego_disp, _ = _scaled_for_analysis(stego_img)
 
-    c_arr = np.array(cover_img.convert("RGB"), dtype=np.uint8)
-    s_arr = np.array(stego_img.convert("RGB"), dtype=np.uint8)
+    c_arr = np.array(cover_disp.convert("RGB"), dtype=np.uint8)
+    s_arr = np.array(stego_disp.convert("RGB"), dtype=np.uint8)
 
-    raw_diff = np.abs(c_arr.astype(np.int16) - s_arr.astype(np.int16))
-    amplified_diff = np.clip(raw_diff * 50, 0, 255).astype(np.uint8)
-    lsb_stego = (np.array(stego_img.convert("L"), dtype=np.uint8) & 1) * 255
-
-    # Layout: BEFORE and AFTER get the two big left-hand panels so they can be
-    # compared directly, side by side. The two forensic proofs sit stacked on
-    # the right as supporting evidence.
-    gs = fig.add_gridspec(2, 3, width_ratios=[3, 3, 2])
+    gs = fig.add_gridspec(1, 2, width_ratios=[1, 1])
 
     # Panel 1: Cover photo (BEFORE)
-    ax1 = fig.add_subplot(gs[:, 0], facecolor=bg_color)
+    ax1 = fig.add_subplot(gs[0, 0], facecolor=bg_color)
     ax1.imshow(c_arr)
-    ax1.set_title("BEFORE: Cover Image\n(Original, nothing hidden yet)",
+    ax1.set_title("BEFORE: Cover Image\n(Original, nothing hidden yet • Click to zoom)",
                   color=text_color, fontsize=11, fontweight="bold")
     ax1.axis('off')
 
     # Panel 2: Stego photo (AFTER)
-    ax2 = fig.add_subplot(gs[:, 1], facecolor=bg_color)
+    ax2 = fig.add_subplot(gs[0, 1], facecolor=bg_color)
     ax2.imshow(s_arr)
-    ax2.set_title("AFTER: Stego Image\n(Data hidden inside - looks identical)",
+    ax2.set_title("AFTER: Stego Image\n(Data hidden inside - looks identical • Click to zoom)",
                   color=text_color, fontsize=11, fontweight="bold")
     ax2.axis('off')
 
-    # Panel 3: Amplified diff heatmap
-    ax3 = fig.add_subplot(gs[0, 2], facecolor=bg_color)
-    ax3.imshow(amplified_diff)
-    ax3.set_title("50x Amplified Difference\n(every altered pixel, lit up)",
-                  color="#00d2d3", fontsize=9, fontweight="bold")
-    ax3.axis('off')
+    clickable_images = {
+        ax1: ("BEFORE: Cover Image (Original)", cover_img.convert("RGB")),
+        ax2: ("AFTER: Stego Image (Data Hidden Inside)", stego_img.convert("RGB")),
+    }
+    return fig, clickable_images
 
-    # Panel 4: Bit-plane view
-    ax4 = fig.add_subplot(gs[1, 2], facecolor=bg_color)
-    ax4.imshow(lsb_stego, cmap='gray')
-    ax4.set_title("LSB Bit-Plane 0\n(the bit layer the payload lives in)",
-                  color="#ff9f43", fontsize=9, fontweight="bold")
-    ax4.axis('off')
 
-    return fig
+def generate_forensic_proof_figure(
+    cover_img: Image.Image,
+    stego_img: Image.Image,
+    dark_mode: bool = True
+) -> tuple[Figure, dict]:
+    """
+    Section 2: 50x Amplified Difference & LSB Bit-Plane 0 side-by-side.
+    Returns (fig, clickable_images_map) for click-to-enlarge inspection.
+    """
+    bg_color = "#181a1f" if dark_mode else "#f8f9fa"
+
+    fig = Figure(figsize=(11.5, 5.4), facecolor=bg_color, dpi=100, layout="constrained")
+    fig.get_layout_engine().set(w_pad=0.04, h_pad=0.04, wspace=0.03, hspace=0.02)
+
+    cover_disp, _ = _scaled_for_analysis(cover_img)
+    stego_disp, _ = _scaled_for_analysis(stego_img)
+
+    c_arr = np.array(cover_disp.convert("RGB"), dtype=np.uint8)
+    s_arr = np.array(stego_disp.convert("RGB"), dtype=np.uint8)
+
+    raw_diff = np.abs(c_arr.astype(np.int16) - s_arr.astype(np.int16))
+    amplified_diff = np.clip(raw_diff * 50, 0, 255).astype(np.uint8)
+    lsb_stego = (np.array(stego_disp.convert("L"), dtype=np.uint8) & 1) * 255
+
+    gs = fig.add_gridspec(1, 2, width_ratios=[1, 1])
+
+    # Panel 1: 50x Amplified diff heatmap
+    ax1 = fig.add_subplot(gs[0, 0], facecolor=bg_color)
+    ax1.imshow(amplified_diff)
+    ax1.set_title("50x Amplified Difference\n(Every altered pixel, lit up • Click to zoom)",
+                  color="#00d2d3", fontsize=11, fontweight="bold")
+    ax1.axis('off')
+
+    # Panel 2: LSB Bit-plane view
+    ax2 = fig.add_subplot(gs[0, 1], facecolor=bg_color)
+    ax2.imshow(lsb_stego, cmap='gray')
+    ax2.set_title("LSB Bit-Plane 0\n(The bit layer the payload lives in • Click to zoom)",
+                  color="#ff9f43", fontsize=11, fontweight="bold")
+    ax2.axis('off')
+
+    clickable_images = {
+        ax1: ("50x Amplified Difference", Image.fromarray(amplified_diff)),
+        ax2: ("LSB Bit-Plane 0", Image.fromarray(lsb_stego)),
+    }
+    return fig, clickable_images
 
 
 def generate_hue_histogram_figure(
