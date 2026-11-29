@@ -338,7 +338,10 @@ def generate_comparison_figure(
     bg_color = "#181a1f" if dark_mode else "#f8f9fa"
     text_color = "#e1e4e8" if dark_mode else "#1f2328"
 
-    fig = Figure(figsize=(11.5, 7.6), facecolor=bg_color, dpi=100)
+    # constrained layout re-flows on every canvas resize, so the images keep
+    # filling the available space instead of floating in empty margins.
+    fig = Figure(figsize=(11.5, 5.4), facecolor=bg_color, dpi=100, layout="constrained")
+    fig.get_layout_engine().set(w_pad=0.04, h_pad=0.04, wspace=0.02, hspace=0.02)
 
     # Same safety net as compute_metrics: display-only, never affects the
     # actual hidden data, just keeps chart rendering light on huge photos.
@@ -352,35 +355,39 @@ def generate_comparison_figure(
     amplified_diff = np.clip(raw_diff * 50, 0, 255).astype(np.uint8)
     lsb_stego = (np.array(stego_img.convert("L"), dtype=np.uint8) & 1) * 255
 
-    # Panel 1: Cover photo
-    ax1 = fig.add_subplot(221, facecolor=bg_color)
+    # Layout: BEFORE and AFTER get the two big left-hand panels so they can be
+    # compared directly, side by side. The two forensic proofs sit stacked on
+    # the right as supporting evidence.
+    gs = fig.add_gridspec(2, 3, width_ratios=[3, 3, 2])
+
+    # Panel 1: Cover photo (BEFORE)
+    ax1 = fig.add_subplot(gs[:, 0], facecolor=bg_color)
     ax1.imshow(c_arr)
-    ax1.set_title("1. Cover Image\n(Original, before anything is hidden)",
-                  color=text_color, fontsize=10, fontweight="bold")
+    ax1.set_title("BEFORE: Cover Image\n(Original, nothing hidden yet)",
+                  color=text_color, fontsize=11, fontweight="bold")
     ax1.axis('off')
 
-    # Panel 2: Stego photo
-    ax2 = fig.add_subplot(222, facecolor=bg_color)
+    # Panel 2: Stego photo (AFTER)
+    ax2 = fig.add_subplot(gs[:, 1], facecolor=bg_color)
     ax2.imshow(s_arr)
-    ax2.set_title("2. Stego Image\n(Same file, after embedding — looks identical)",
-                  color=text_color, fontsize=10, fontweight="bold")
+    ax2.set_title("AFTER: Stego Image\n(Data hidden inside - looks identical)",
+                  color=text_color, fontsize=11, fontweight="bold")
     ax2.axis('off')
 
     # Panel 3: Amplified diff heatmap
-    ax3 = fig.add_subplot(223, facecolor=bg_color)
+    ax3 = fig.add_subplot(gs[0, 2], facecolor=bg_color)
     ax3.imshow(amplified_diff)
-    ax3.set_title("3. 50x Amplified Difference\n(Pixel math: every altered pixel, lit up)",
-                  color="#00d2d3", fontsize=10, fontweight="bold")
+    ax3.set_title("50x Amplified Difference\n(every altered pixel, lit up)",
+                  color="#00d2d3", fontsize=9, fontweight="bold")
     ax3.axis('off')
 
     # Panel 4: Bit-plane view
-    ax4 = fig.add_subplot(224, facecolor=bg_color)
+    ax4 = fig.add_subplot(gs[1, 2], facecolor=bg_color)
     ax4.imshow(lsb_stego, cmap='gray')
-    ax4.set_title("4. LSB Bit-Plane 0\n(The exact bit layer the payload lives in)",
-                  color="#ff9f43", fontsize=10, fontweight="bold")
+    ax4.set_title("LSB Bit-Plane 0\n(the bit layer the payload lives in)",
+                  color="#ff9f43", fontsize=9, fontweight="bold")
     ax4.axis('off')
 
-    fig.tight_layout(pad=2.0)
     return fig
 
 
