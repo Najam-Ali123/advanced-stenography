@@ -8,7 +8,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageTk
 import numpy as np
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -45,8 +45,9 @@ class SteganographyApp(ctk.CTk):
         self.analysis_cover: Image.Image = None
         self.analysis_stego: Image.Image = None
         self.current_metrics: dict = None
-        self.current_analysis_view: str = "Before vs After Comparison"
+        self.current_analysis_view: str = "🖼️ Before vs After Comparison"
         self.canvas_widget = None
+        self.clickable_axes_map: dict = {}
 
         # Build UI
         self._build_header()
@@ -526,6 +527,7 @@ class SteganographyApp(ctk.CTk):
             top_strip,
             values=[
                 "🖼️ Before vs After Comparison",
+                "🔬 Forensic Diff & LSB Bit-Plane",
             ],
             command=self._on_analysis_view_change,
             height=30
@@ -1017,6 +1019,139 @@ class SteganographyApp(ctk.CTk):
         self.current_analysis_view = choice
         self._render_analysis_plot()
 
+    def _on_plot_image_click(self, event):
+        """Opens the clicked plot image in a zoomable & pannable popup window."""
+        if event.inaxes is None or event.inaxes not in self.clickable_axes_map:
+            return
+        title, pil_img = self.clickable_axes_map[event.inaxes]
+        self._open_image_popup(title, pil_img)
+
+    def _open_image_popup(self, title: str, pil_img: Image.Image):
+        """Displays a zoomable & pannable popup window showing the clicked image."""
+        popup = ctk.CTkToplevel(self)
+        popup.title(title)
+        popup.geometry("1020x800")
+        popup.transient(self)
+        popup.grab_set()
+
+        # Top bar: Title + Zoom controls
+        top_bar = ctk.CTkFrame(popup, fg_color="transparent")
+        top_bar.pack(fill="x", padx=16, pady=(12, 6))
+
+        ctk.CTkLabel(
+            top_bar,
+            text=f"{title}  ({pil_img.width} × {pil_img.height} px)",
+            font=ctk.CTkFont(size=14, weight="bold")
+        ).pack(side="left")
+
+        controls = ctk.CTkFrame(top_bar, fg_color="transparent")
+        controls.pack(side="right")
+
+        lbl_zoom = ctk.CTkLabel(controls, text="100%", width=55, font=ctk.CTkFont(size=12, weight="bold"))
+        lbl_zoom.pack(side="right", padx=(6, 0))
+
+        # Canvas for smooth zoom + drag-to-pan
+        bg_hex = "#0f172a" if ctk.get_appearance_mode() == "Dark" else "#cbd5e1"
+        canvas = tk.Canvas(popup, bg=bg_hex, highlightthickness=0, cursor="fleur")
+        canvas.pack(fill="both", expand=True, padx=16, pady=(4, 8))
+
+        state = {
+            "zoom": 1.0,
+            "offset_x": 0.0,
+            "offset_y": 0.0,
+            "drag_start_x": 0,
+            "drag_start_y": 0,
+            "tk_img": None,
+            "initialized": False,
+        }
+
+        def _render_canvas():
+            cw = max(1, canvas.winfo_width())
+            ch = max(1, canvas.winfo_height())
+            z = state["zoom"]
+
+            new_w = max(1, int(pil_img.width * z))
+            new_h = max(1, int(pil_img.height * z))
+
+            # Use NEAREST when zooming > 2x so individual pixels/LSB noise stay crisp
+            resample = Image.Resampling.NEAREST if z > 2.0 else Image.Resampling.LANCZOS
+            resized = pil_img.resize((new_w, new_h), resample)
+            tk_img = ImageTk.PhotoImage(resized)
+            state["tk_img"] = tk_img
+
+            canvas.delete("all")
+            cx = (cw / 2.0) + state["offset_x"]
+            cy = (ch / 2.0) + state["offset_y"]
+            canvas.create_image(cx, cy, image=tk_img, anchor="center")
+            lbl_zoom.configure(text=f"{int(round(z * 100))}%")
+
+        def _fit_to_window():
+            cw = max(200, canvas.winfo_width() - 24)
+            ch = max(200, canvas.winfo_height() - 24)
+            fit_scale = min(cw / pil_img.width, ch / pil_img.height)
+            state["zoom"] = fit_scale
+            state["offset_x"] = 0.0
+            state["offset_y"] = 0.0
+            _render_canvas()
+
+        def _set_zoom(new_zoom: float, anchor_x=None, anchor_y=None):
+            new_zoom = max(0.1, min(20.0, new_zoom))
+            if anchor_x is not None and anchor_y is not None:
+                cw = canvas.winfo_width() / 2.0
+                ch = canvas.winfo_height() / 2.0
+                ratio = new_zoom / state["zoom"]
+                state["offset_x"] = (anchor_x - cw) - ratio * ((anchor_x - cw) - state["offset_x"])
+                state["offset_y"] = (anchor_y - ch) - ratio * ((anchor_y - ch) - state["offset_y"])
+            state["zoom"] = new_zoom
+            _render_canvas()
+
+        def _on_mousewheel(event):
+            factor = 1.2 if event.delta > 0 else (1.0 / 1.2)
+            _set_zoom(state["zoom"] * factor, event.x, event.y)
+
+        def _on_drag_start(event):
+            state["drag_start_x"] = event.x
+            state["drag_start_y"] = event.y
+
+        def _on_drag_move(event):
+            dx = event.x - state["drag_start_x"]
+            dy = event.y - state["drag_start_y"]
+            state["drag_start_x"] = event.x
+            state["drag_start_y"] = event.y
+            state["offset_x"] += dx
+            state["offset_y"] += dy
+            _render_canvas()
+
+        def _on_canvas_configure(event):
+            if not state["initialized"] and event.width > 50 and event.height > 50:
+                state["initialized"] = True
+                _fit_to_window()
+            elif state["initialized"]:
+                _render_canvas()
+
+        # Buttons: Fit, 100%, Zoom Out (-), Zoom In (+)
+        ctk.CTkButton(controls, text="Fit", width=55, height=28, command=_fit_to_window).pack(side="right", padx=3)
+        ctk.CTkButton(controls, text="100%", width=55, height=28, command=lambda: _set_zoom(1.0)).pack(side="right", padx=3)
+        ctk.CTkButton(controls, text="＋", width=36, height=28, command=lambda: _set_zoom(state["zoom"] * 1.25)).pack(side="right", padx=3)
+        ctk.CTkButton(controls, text="－", width=36, height=28, command=lambda: _set_zoom(state["zoom"] / 1.25)).pack(side="right", padx=3)
+
+        canvas.bind("<MouseWheel>", _on_mousewheel)
+        canvas.bind("<ButtonPress-1>", _on_drag_start)
+        canvas.bind("<B1-Motion>", _on_drag_move)
+        canvas.bind("<Configure>", _on_canvas_configure)
+
+        bottom_bar = ctk.CTkFrame(popup, fg_color="transparent")
+        bottom_bar.pack(fill="x", padx=16, pady=(0, 12))
+
+        ctk.CTkLabel(
+            bottom_bar,
+            text="Scroll mouse wheel to zoom in/out • Click and drag to pan",
+            font=ctk.CTkFont(size=11),
+            text_color=("#64748b", "#94a3b8")
+        ).pack(side="left")
+
+        ctk.CTkButton(bottom_bar, text="Close", width=110, height=30, command=popup.destroy).pack(side="right")
+
     def _render_analysis_plot(self):
         if not self.analysis_cover or not self.analysis_stego:
             return
@@ -1026,12 +1161,18 @@ class SteganographyApp(ctk.CTk):
         # Hide placeholder
         self.empty_plot_label.pack_forget()
 
-        # Single primary analyzer: real photos + amplified diff + bit-plane
-        fig = color_wheel_analyzer.generate_comparison_figure(
-            self.analysis_cover, self.analysis_stego, dark_mode=is_dark
-        )
+        # Section 1: Before vs After | Section 2: 50x Amplified Diff & LSB Bit-Plane 0
+        if "Forensic Diff" in self.current_analysis_view:
+            fig, clickable_map = color_wheel_analyzer.generate_forensic_proof_figure(
+                self.analysis_cover, self.analysis_stego, dark_mode=is_dark
+            )
+        else:
+            fig, clickable_map = color_wheel_analyzer.generate_comparison_figure(
+                self.analysis_cover, self.analysis_stego, dark_mode=is_dark
+            )
 
         self.current_figure = fig
+        self.clickable_axes_map = clickable_map
 
         # Clear existing canvas if any
         if self.canvas_widget:
@@ -1039,6 +1180,7 @@ class SteganographyApp(ctk.CTk):
 
         canvas = FigureCanvasTkAgg(fig, master=self.plot_container)
         canvas.draw()
+        canvas.mpl_connect("button_press_event", self._on_plot_image_click)
         canvas.get_tk_widget().pack(fill="both", expand=True)
         self.canvas_widget = canvas
 
